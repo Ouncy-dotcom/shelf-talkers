@@ -1,0 +1,22 @@
+{
+ "name": "Shelf Talkers",
+ "short_name": "Shelf Talkers",
+ "description": "Print ready shelf talkers from the Computer Mania website",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#eceef0",
+ "theme_color": "#5a52a3",
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}
