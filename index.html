@@ -374,7 +374,7 @@ function toCard(p,variantId,valid){
   const bo=lines.map(clean).find(l=>/\bbetween \d.*\b20\d\d\b/i.test(l));if(bo)notes.push(['check','The website mentions an offer with dates: '+(bo.length>170?bo.slice(0,170)+'…':bo)]);
   if(v.price%100)notes.push(['check','The website price has cents, so I rounded it.']);
   if(v.available===false)notes.push(['check','The website shows this as out of stock.']);
-  Object.assign(c,{web:price,id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),price,was,sku:v.sku||'',valid,handle:p.handle,variant:v.id,variants:p.variants.length>1?p.variants.map(x=>[x.id,x.title]):null,notes,wrap:true,title:p.title});
+  Object.assign(c,{web:price,webWas:was,id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),price,was,sku:v.sku||'',valid,handle:p.handle,variant:v.id,variants:p.variants.length>1?p.variants.map(x=>[x.id,x.title]):null,notes,wrap:true,title:p.title});
   return c;
 }
 </script><script>const $=s=>document.querySelector(s),KEY='cm-talkers-v1';
@@ -520,58 +520,117 @@ $('#hits').addEventListener('keydown',e=>{const d={ArrowDown:'nextElementSibling
 document.addEventListener('click',e=>{if(!e.target.closest('.find,#add'))$('#hits').hidden=true;});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#hits').hidden=true;});
 
-// talkers stay on the page between visits, so flag any whose website price has moved since
-async function recheck(){
-  let hit=false;
-  for(const c of [...S.cards]){if(!c.handle||!c.web)continue;
-    try{const p=await getProduct(c.handle),v=p.variants.find(x=>x.id===c.variant)||p.variants[0],n=Math.round(v.price/100);
-      if(n!==c.web){(c.notes=c.notes||[]).push(['check',`The website price changed from ${money(c.web)} to ${money(n)} since you added this.`]);c.web=n;c.ok=false;hit=true;}}catch(e){}}
-  if(hit){save();document.activeElement?.closest?.('.ed')?pages():draw();}
-}
 let ask=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('#install').hidden=false;});
 addEventListener('appinstalled',()=>$('#install').hidden=true);
 $('#install').onclick=()=>ask&&ask.prompt();
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
-
-// The website shows its running campaign in a countdown bar ("Festive gift guide ends in", data-end="2026-12-24T23:59").
-// The collection with the same name holds the products in it. A talker gets the end date only if its own product code is on special there. No bar, or a new layout, means plain month dates.
+// PROMO DATES, for whatever promotion the website is running. The rule: a talker whose product code is on special in a
+// running promo ends with that promo, everything else is valid from the 1st to the end of the month.
+// A promo's end date comes from the countdown bar at the top of the website, or from dates written in a product list's
+// description ("Valid 27 November – 1 December 2026"). Its products come from the lists that carry the promo's name.
+const SITE='https://computermania.co.za/',MON='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const ymd=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-const dayMon=s=>+s.slice(8,10)+' '+'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[s.slice(5,7)-1];
-async function getPromo(){
-  try{
-    const u='https://computermania.co.za/',one=(await(await fetch(u+'products.json?limit=1')).json()).products[0];
-    const d=new DOMParser().parseFromString(await(await fetch(u+'products/'+one.handle)).text(),'text/html');
-    for(const e of d.querySelectorAll('[data-end]')){
-      e.querySelectorAll('style,script').forEach(x=>x.remove());
-      const end=(e.dataset.end||'').slice(0,10),m=e.textContent.replace(/\s+/g,' ').match(/([a-z0-9][a-z0-9 &'-]{2,50}?)\s+ends\s+in/i);
-      if(!m||!/^\d{4}-\d\d-\d\d$/.test(end)||end<ymd())continue;
-      const h=m[1].trim().toLowerCase().replace(/[^a-z0-9]+/g,'-'),set=new Set();
-      for(let n=1;n<=20;n++){const P=(await(await fetch(`${u}collections/${h}/products.json?limit=250&page=${n}`)).json()).products;for(const p of P)for(const v of p.variants)if(nrm(v.sku)&&+v.compare_at_price>+v.price)set.add(nrm(v.sku));if(P.length<250)break;}
-      if(set.size)return{end,set,name:m[1].trim().toLowerCase().replace(/^./,c=>c.toUpperCase())};
-    }
-  }catch(e){}
-  return null;
-}
-const PROMO=getPromo();
-async function dateFor(c){
-  const p=await PROMO;
-  if(p&&p.end>=ymd()&&c.was>c.price&&p.set.has(nrm(c.sku))){
-    c.valid='ENDS '+dayMon(p.end).toUpperCase();c.pend=p.end;c.promo=p.name;
-    c.notes.push(['check',`This product code is on special in the website's "${p.name}", which ends ${dayMon(p.end)}, so I used that date. The website has no end date for the price itself.`]);
+const dayMon=s=>+s.slice(8,10)+' '+MON[s.slice(5,7)-1];
+const slug=t=>t.toLowerCase().replace(/&/g,' ').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+// last day of a promo: one that stops at midnight ends the day before
+const lastDay=v=>/^20\d\d-\d\d-\d\d$/.test(v)?v:/^20\d\d-\d\d-\d\d[T ]\d\d:\d\d/.test(v)&&Date.parse(v)?ymd(new Date(Date.parse(v)-1000)):'';
+const COMMON=/^(the|our|this|these|hurry|sale|sales|deals?|specials?|promos?|promotions?|offers?|savings?|weekly|current|big|shop|now|all|month|laptops?|gaming|clearance|and)$/;
+// "Every purchase wins BLACK FIVEDAY" finds black-fiveday, black-fiveday-home and so on: the longest run of words that a list starts with
+function listsFor(label,lists){
+  const w=slug(label).split('-').filter(Boolean);
+  for(let len=w.length;len;len--)for(let i=w.length-len;i>=0;i--){
+    const r=w.slice(i,i+len);if(r.every(x=>COMMON.test(x)||/^\d+$/.test(x))||r.join('').length<5)continue;
+    const k=r.join('-'),hit=lists.filter(c=>[c.handle,slug(c.title)].some(h=>h===k||h.startsWith(k+'-')));
+    if(hit.length)return hit;
   }
+  return[];
+}
+// "Valid 27 November – 1 December 2026" gives [start, end]. Without a year it could be last year's, so it is left out.
+function dated(html){
+  const t=(html||'').replace(/<[^>]+>/g,' ').replace(/&[a-z#0-9]+;/gi,' ').replace(/\s+/g,' ');
+  const M='(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*',m=t.match(new RegExp('(?:valid|until|till|ends?|from|runs)\\b[^.]{0,40}?(?:\\b(\\d{1,2})(?:\\s*'+M+')?(?:\\s*20\\d\\d)?\\s*(?:[-–—]|to|until|till)\\s*)?\\b(\\d{1,2})\\s*'+M+'\\s*(20\\d\\d)','i'));
+  if(!m)return null;
+  const mi=x=>MON.findIndex(y=>y.toLowerCase()===x.toLowerCase()),e=mi(m[4]),b=m[2]?mi(m[2]):e;
+  return[m[1]?ymd(new Date(m[5]-(b>e?1:0),b,+m[1])):'',ymd(new Date(+m[5],e,+m[3]))];
+}
+async function getPromos(){
+  const J=async p=>{const r=await fetch(SITE+p);if(!r.ok)throw new Error(r.status);return r.json();},day=ymd(),out=[],want=[],lists=[];
+  for(let n=1;n<=10;n++){const c=(await J('collections.json?limit=250&page='+n)).collections;lists.push(...c);if(c.length<250)break;}
+  const one=(await J('products.json?limit=1')).products[0],d=new DOMParser().parseFromString(await(await fetch(SITE+'products/'+one.handle)).text(),'text/html');
+  for(const e of d.querySelectorAll('body *'))for(const a of [...e.attributes]){
+    const end=lastDay(a.value);if(!end||end<day||!/end|expir|deadline|until|countdown|target|date/i.test(a.name)||/start|publish|creat/i.test(a.name))continue;
+    e.querySelectorAll('style,script').forEach(x=>x.remove());
+    const t=e.textContent.replace(/\s+/g,' '),m=t.match(/([a-z0-9][a-z0-9 &'’-]{2,70}?)\s+(?:ends?|ending|closes?|finish(?:es)?|expires?)\b/i),name=(m?m[1]:t.replace(/[^a-z0-9 &'’-]+/gi,' ').slice(0,70)).trim();
+    const own=[...e.querySelectorAll('a[href*="/collections/"]')].map(l=>l.getAttribute('href').split('/collections/')[1].split(/[/?#]/)[0]);
+    want.push({name:name||'Promo',end,lists:[...new Set([...listsFor(name,lists).map(c=>c.handle),...own])]});break;
+  }
+  for(const c of lists){const r=dated(c.description);if(r&&r[1]>=day&&r[0]<=day)want.push({name:c.title,end:r[1],lists:[c.handle]});}
+  for(const w of want){
+    const set=new Set();
+    for(const h of w.lists.slice(0,12)){
+      const r=dated((lists.find(c=>c.handle===h)||{}).description);if(r&&r[1]<day)continue; // left over from an old promo
+      for(let n=1;n<=20;n++){const P=(await J(`collections/${h}/products.json?limit=250&page=${n}`)).products;
+        for(const p of P)for(const v of p.variants)if(nrm(v.sku)&&+v.compare_at_price>+v.price)set.add(nrm(v.sku));if(P.length<250)break;}}
+    out.push({name:w.name.toLowerCase().replace(/^./,c=>c.toUpperCase()),end:w.end,skus:[...set]});
+  }
+  return out.sort((a,b)=>a.end<b.end?-1:1);
+}
+// looked up again every hour and every new day, so a new promo is picked up without anyone doing anything
+let PROMO=null,promoBad=false;
+const fresh=o=>o&&o.d===ymd()&&Date.now()-o.t<36e5;
+function promos(){
+  if(fresh(PROMO))return PROMO.p;
+  try{const o=JSON.parse(localStorage.getItem('cm-promo')||'null');if(fresh(o)){PROMO={...o,p:Promise.resolve(o.a)};return PROMO.p;}}catch(e){}
+  const k={d:ymd(),t:Date.now()};
+  k.p=getPromos().then(a=>{promoBad=false;try{localStorage.setItem('cm-promo',JSON.stringify({d:k.d,t:k.t,a}));}catch(e){}return a;},()=>{promoBad=true;PROMO=null;return[];});
+  PROMO=k;return k.p;
+}
+function flag(c,t){if(c.ok)c.notes=(c.notes||[]).map(n=>['ok',n[1],n[2]]);c.ok=false;(c.notes=c.notes||[]).push(['check',t]);}
+// sets the date, unless someone typed their own. Returns true if it changed.
+async function dateFor(c){
+  if(c.av&&c.valid!==c.av)return false;
+  const all=(await promos()).filter(p=>p.end>=ymd()),sale=c.was>c.price,p=sale&&all.find(p=>p.skus.includes(nrm(c.sku))),old=c.valid,first=!c.av;
+  if(!p&&promoBad&&!first)return false; // website not reachable: leave it
+  if(p){c.valid='ENDS '+dayMon(p.end).toUpperCase();c.pend=p.end;c.promo=p.name;}else{c.valid=monthValid();delete c.pend;}
   c.av=c.valid;
+  if(p&&(first||old!==c.valid))flag(c,`This product code is on special in the website's "${p.name}", which ends ${dayMon(p.end)}, so I used that date.`);
+  else if(!first&&old!==c.valid)flag(c,'This is not in a running promo any more, so the date is the full month. Check the price.');
+  if(first&&sale&&!p){
+    const u=all.find(p=>!p.skus.length);
+    if(u)flag(c,`The website has a promo that ends ${dayMon(u.end)} ("${u.name}"), but I couldn't see which products are in it. Check the date.`);
+    else if(promoBad)flag(c,"I couldn't check the website for running promos, so this has the full month. Check the date.");
+  }
+  return old!==c.valid;
 }
 // dates the app filled in move on by themselves, dates typed by hand are left alone
 function rollDates(){
   let hit=false;const now=monthValid();
   for(const c of S.cards){if(!c.av||c.valid!==c.av||(c.pend?c.pend>=ymd():c.valid===now))continue;
-    (c.notes=c.notes||[]).push(['check',c.pend?`${c.promo} ended ${dayMon(c.pend)}. The date is now this month, so check the price.`:'New month, so I moved the date on. Check the price.']);
-    c.valid=c.av=now;delete c.pend;c.ok=false;hit=true;}
+    flag(c,c.pend?`${c.promo} ended ${dayMon(c.pend)}. The date is now this month, so check the price.`:'New month, so I moved the date on. Check the price.');
+    c.valid=c.av=now;delete c.pend;hit=true;}
   return hit;
 }
+// talkers stay on the page between visits, so bring price and promo date up to date (not what someone typed by hand)
+async function recheck(){
+  let hit=false;
+  for(const c of [...S.cards]){if(!c.handle||!c.web)continue;
+    try{
+      const p=await getProduct(c.handle),v=p.variants.find(x=>x.id===c.variant)||p.variants[0],n=Math.round(v.price/100),o=Math.round((v.compare_at_price||0)/100),w=o>n?o:0;
+      if(n!==c.web||(c.webWas!=null&&w!==c.webWas)){
+        const mine=c.price===c.web&&(c.webWas==null||c.was===c.webWas);
+        flag(c,n!==c.web?`The website price changed from ${money(c.web)} to ${money(n)}${mine?', so I updated it.':'. I left the price you typed.'}`:`The website's "was" price is now ${w?money(w):'gone'}${mine?', so I updated it.':'. I left the one you typed.'}`);
+        if(mine){c.price=n;c.was=w;delete c.fin;}hit=true;
+      }
+      c.web=n;c.webWas=w;if(c.av&&await dateFor(c))hit=true;
+    }catch(e){}}
+  save();if(hit)document.activeElement?.closest?.('.ed')?pages():draw();
+}
 if(rollDates()){save();draw();}
-loadCat();recheck();
+loadCat();promos();recheck();
+// left open for days: catch up when someone comes back to it
+let seen=Date.now();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-seen>36e5){seen=Date.now();if(rollDates()){save();draw();}recheck();}});
 $('#clear').onclick=()=>{if(confirm('Remove all talkers from this page?')){S.cards=[];S.sel=null;save();draw();}};
 $('#print').onclick=()=>{if(rollDates()){save();draw();}const w=S.cards.filter(c=>pending(c).length);if(w.length&&!confirm(`${w.length===1?'"'+w[0].name+'" still has':w.length+' talkers still have'} something to check. Print anyway?`))return;const t=document.title;document.title=(S.cards.length===1?S.cards[0].name.replace(/[^\w ]+/g,' ').trim():S.cards.length+' talkers')+' Shelf Talker';window.print();document.title=t;};
 draw();
