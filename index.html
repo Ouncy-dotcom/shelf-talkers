@@ -350,7 +350,6 @@ function toCard(p,variantId,valid){
     c={name:k.name,col:k.col,icons:k.icons,specs:[...k.specs],logo:k.logo,badge:k.badge,flex:k.flex&&was>0,bundle:false,free:'',foot:k.foot};
     notes.push(['ok','Name and specs come from your November card.']);
     if(k.bundle)notes.push(['check','November had a bundle deal: '+(k.free||'free gifts')+'. I left it off. Tick Bundle deal if it still runs.',k.free]);
-    if(c.flex)notes.push(['check','"Only with Flex" was on the November card. Untick it if that deal is over.']);
   }else{
     const s=readSpecs(p.title,lines,tags);
     const computer=!!(s.cpu&&(s.ram||s.ssd))&&!/upgrade kit|motherboard|graphics card/i.test(p.title);
@@ -364,7 +363,6 @@ function toCard(p,variantId,valid){
     const lap=computer&&/windows laptop|laptop/i.test(tags.join(' ')+' '+p.title+' '+p.type)&&c.logo!=='Apple'&&s.os!=='SteamOS';
     if(c.logo==='Reboot'){c.badge='m12';c.foot='green';}
     else if(lap&&!clr&&!/handheld|console/i.test(p.title)){c.badge='w3nb';notes.push(['check','I added the 3 year warranty badge because this is a Windows laptop. Remove it if it does not apply.']);}
-    if(was)notes.push(['check','This is on special. Most November specials had "Only with Flex" on them, so tick it below if this one does.']);
     notes.push(['check',computer?'Not in your November pack, so I read the specs from the website. Please check them.':'Not in your November pack, so I picked the bullet points from the website. Please check them.']);
     if(!specs.length)notes.push(['check','No specs found. Type them in below.']);
   }
@@ -404,7 +402,7 @@ async function addLinks(L){
   busy=true;$('#add').disabled=true;const bad=[];let last='';
   for(const [i,l] of L.entries()){
     say(L.length>1?`Getting ${i+1} of ${L.length}…`:'Getting the product…');
-    try{const p=await getProduct(l.handle),c=toCard(p,l.variant,monthValid());await dateFor(c);if(c.brand&&S.logos[c.brand])c.logoData=S.logos[c.brand];S.cards.push(c);S.sel=c.id;last=c.name;}
+    try{const p=await getProduct(l.handle),c=toCard(p,l.variant,monthValid());await dateFor(c);await flexFor(c);if(c.brand&&S.logos[c.brand])c.logoData=S.logos[c.brand];S.cards.push(c);S.sel=c.id;last=c.name;}
     catch(e){bad.push(e.message);}
   }
   busy=false;$('#add').disabled=false;if(!bad.length){$('#url').value='';$('#hits').hidden=true;}
@@ -472,7 +470,7 @@ function edit(e,done){
   else if(k)c[k]=t.value;else return;
   save();pages();
   if(done&&(['icons','bundle','logo','price'].includes(k)||t.dataset.f))list();
-  if(done&&k==='variant')getProduct(c.handle).then(async p=>{const n=toCard(p,t.value,monthValid());await dateFor(n);if(c.valid!==c.av)n.valid=c.valid;n.id=c.id;n.open=c.open;S.cards[S.cards.indexOf(c)]=n;save();draw();}).catch(x=>say(x.message,1));
+  if(done&&k==='variant')getProduct(c.handle).then(async p=>{const n=toCard(p,t.value,monthValid());await dateFor(n);await flexFor(n);if(c.valid!==c.av)n.valid=c.valid;n.id=c.id;n.open=c.open;S.cards[S.cards.indexOf(c)]=n;save();draw();}).catch(x=>say(x.message,1));
 }
 $('#list').addEventListener('input',e=>{if(e.target.type!=='file'&&e.target.tagName!=='SELECT'&&e.target.type!=='checkbox')edit(e,false);});
 $('#list').addEventListener('change',e=>{
@@ -574,23 +572,28 @@ async function getPromos(){
         for(const p of P)for(const v of p.variants)if(nrm(v.sku)&&+v.compare_at_price>+v.price)set.add(nrm(v.sku));if(P.length<250)break;}}
     out.push({name:w.name.toLowerCase().replace(/^./,c=>c.toUpperCase()),end:w.end,skus:[...set]});
   }
-  return out.sort((a,b)=>a.end<b.end?-1:1);
+  // codes in the website's CM Flex list. null means it couldn't be read
+  let flex=null;
+  try{const f=lists.filter(c=>(c.handle+'-'+slug(c.title)).split('-').includes('flex'));
+    if(f.length){const set=new Set();for(const c of f)for(let n=1;n<=20;n++){const P=(await J(`collections/${c.handle}/products.json?limit=250&page=${n}`)).products;for(const p of P)for(const v of p.variants)if(nrm(v.sku))set.add(nrm(v.sku));if(P.length<250)break;}
+      if(set.size)flex=[...set];}}catch(e){}
+  return{promos:out.sort((a,b)=>a.end<b.end?-1:1),flex};
 }
 // looked up again every hour and every new day, so a new promo is picked up without anyone doing anything
 let PROMO=null,promoBad=false;
-const fresh=o=>o&&o.d===ymd()&&Date.now()-o.t<36e5;
-function promos(){
+const fresh=o=>o&&(o.p||o.a&&o.a.promos)&&o.d===ymd()&&Date.now()-o.t<36e5;
+function site(){
   if(fresh(PROMO))return PROMO.p;
   try{const o=JSON.parse(localStorage.getItem('cm-promo')||'null');if(fresh(o)){PROMO={...o,p:Promise.resolve(o.a)};return PROMO.p;}}catch(e){}
   const k={d:ymd(),t:Date.now()};
-  k.p=getPromos().then(a=>{promoBad=false;try{localStorage.setItem('cm-promo',JSON.stringify({d:k.d,t:k.t,a}));}catch(e){}return a;},()=>{promoBad=true;PROMO=null;return[];});
+  k.p=getPromos().then(a=>{promoBad=false;try{localStorage.setItem('cm-promo',JSON.stringify({d:k.d,t:k.t,a}));}catch(e){}return a;},()=>{promoBad=true;PROMO=null;return{promos:[],flex:null};});
   PROMO=k;return k.p;
 }
 function flag(c,t){if(c.ok)c.notes=(c.notes||[]).map(n=>['ok',n[1],n[2]]);c.ok=false;(c.notes=c.notes||[]).push(['check',t]);}
 // sets the date, unless someone typed their own. Returns true if it changed.
 async function dateFor(c){
   if(c.av&&c.valid!==c.av)return false;
-  const all=(await promos()).filter(p=>p.end>=ymd()),sale=c.was>c.price,p=sale&&all.find(p=>p.skus.includes(nrm(c.sku))),old=c.valid,first=!c.av;
+  const all=(await site()).promos.filter(p=>p.end>=ymd()),sale=c.was>c.price,p=sale&&all.find(p=>p.skus.includes(nrm(c.sku))),old=c.valid,first=!c.av;
   if(!p&&promoBad&&!first)return false; // website not reachable: leave it
   if(p){c.valid='ENDS '+dayMon(p.end).toUpperCase();c.pend=p.end;c.promo=p.name;}else{c.valid=monthValid();delete c.pend;}
   c.av=c.valid;
@@ -602,6 +605,17 @@ async function dateFor(c){
     else if(promoBad)flag(c,"I couldn't check the website for running promos, so this has the full month. Check the date.");
   }
   return old!==c.valid;
+}
+// "Only with Flex": on special and in the website's Flex list, or on the November card. Left alone once someone changes it.
+async function flexFor(c){
+  if(c.flexAuto!=null&&c.flex!==c.flexAuto)return false;
+  const f=(await site()).flex,sku=nrm(c.sku),sale=c.was>c.price,nov=!!(KNOWN[sku]||{}).flex,hit=!!f&&f.includes(sku),first=c.flexAuto==null,old=!!c.flex;
+  if(!first&&!f)return false; // list not reachable: leave it
+  c.flex=c.flexAuto=sale&&(hit||nov);
+  if(!first&&old===c.flex)return false;
+  if(c.flex)flag(c,hit?'On special and in the website\'s Flex list, so I ticked "Only with Flex". Untick it if anyone can get this price.':f?'Your November card had "Only with Flex", but this is not in the website\'s Flex list now. Untick it if that deal is over.':'Your November card had "Only with Flex". I couldn\'t check the website\'s Flex list, so untick it if that deal is over.');
+  else if(sale)flag(c,(f?'On special, but not in the website\'s Flex list':'On special, but I couldn\'t check the website\'s Flex list')+', so there is no Flex badge. Tick it if the price is only with Flex.');
+  return true;
 }
 // dates the app filled in move on by themselves, dates typed by hand are left alone
 function rollDates(){
@@ -622,12 +636,12 @@ async function recheck(){
         flag(c,n!==c.web?`The website price changed from ${money(c.web)} to ${money(n)}${mine?', so I updated it.':'. I left the price you typed.'}`:`The website's "was" price is now ${w?money(w):'gone'}${mine?', so I updated it.':'. I left the one you typed.'}`);
         if(mine){c.price=n;c.was=w;delete c.fin;}hit=true;
       }
-      c.web=n;c.webWas=w;if(c.av&&await dateFor(c))hit=true;
+      c.web=n;c.webWas=w;if(c.av&&await dateFor(c))hit=true;if(c.flexAuto!=null&&await flexFor(c))hit=true;
     }catch(e){}}
   save();if(hit)document.activeElement?.closest?.('.ed')?pages():draw();
 }
 if(rollDates()){save();draw();}
-loadCat();promos();recheck();
+loadCat();site();recheck();
 // left open for days: catch up when someone comes back to it
 let seen=Date.now();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-seen>36e5){seen=Date.now();if(rollDates()){save();draw();}recheck();}});
