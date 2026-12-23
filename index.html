@@ -98,11 +98,11 @@ function icon(k,x,y){return `<g transform="translate(${x.toFixed(2)} ${y.toFixed
 
 const CX=198.5,LS=-.005;
 // split name: keep one line if it fits at a readable size, otherwise 22px over up to 3 lines
-function nameLines(n){
+function nameLines(n,z=22){
   if(!n)return{s:26,l:[]};
   const s=fit(n,360,26,14.6,'b',-.025);
   if(n.length<54&&tw(n,s,'b',-.025)<=360.5&&!/\n/.test(n))return{s,l:[n]};
-  return{s:22,l:n.split('\n').flatMap(x=>wrap(x,22,357,'b',-.025)).slice(0,3)};
+  return{s:z,l:n.split('\n').flatMap(x=>wrap(x,z,357,'b',-.025)).slice(0,3)};
 }
 function specBlock(c,y,pitch=31){ // y = top of block, returns svg pieces and bottom
   let g='',bot=y;const sp=(c.specs||[]).map(s=>s.trim()).filter(Boolean);
@@ -143,8 +143,8 @@ function freeBlock(c,top){ // blue "includes free" strip
   rows.slice(0,2).forEach((r,i)=>g+=txt(r,x0,y0+i*12.8,fit(r,262,s,7,'b',0),'b','#fff'));
   return{g,h};
 }
-function cardBody(c){
-  const was=c.was>c.price,f=c.fin||finance(c.price),nl=nameLines(c.name),hasOr=f.pjn>0;
+function cardBody(c,z=22){
+  const was=c.was>c.price,f=c.fin||finance(c.price),nl=nameLines(c.name,z),hasOr=f.pjn>0;
   // natural flow from the top
   let y=169,yw=202,yo=was?233:204;
   let yLast=hasOr?yo:(was?189:163);
@@ -156,7 +156,7 @@ function cardBody(c){
   if(c.col){o+=mid(c.col,CX,rule+17,10.93,'b','#3e4448');top=rule+20;}
   if(tight){if(c.col)o=mid(c.col,CX,rule+14,10.93,'b','#3e4448');top=rule+(c.col?11.8:small?-4:-2);}
   const sp=specBlock(c,top,tight?(c.col?27:small?28:29):31);
-  const body=sp.bot;const hasSpec=(c.specs||[]).some(s=>s.trim());
+  const body=sp.bot;if(body>414.5&&!c.free&&nl.l.length>2&&z>14)return cardBody(c,z-1);const hasSpec=(c.specs||[]).some(s=>s.trim());
   let fr=null,frTop=0,shift=0,finY=0;
   if(c.free){fr=freeBlock(c,0);
     if(tight){frTop=small?(c.col?359:357):351;finY=small?(c.col?4:3):1;shift=Math.max(small?(c.col?7:3):6,body-frTop);}
